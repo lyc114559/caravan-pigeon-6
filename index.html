@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>商队与信鸽：时间与路程拼接</title>
+<style>
+  :root{
+    --ink:#17212b; --muted:#5c6e82; --paper:#fffdf7; --line:#e4dccd;
+    --gold:#d98723; --green:#3f8265; --blue:#287fa8;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+    background:linear-gradient(180deg,#fbfaf6 0%,#f5f0e6 100%);
+  }
+  .wrap{max-width:1200px;margin:0 auto;padding:27px 24px 42px}
+  .eyebrow{font-size:14px;font-weight:900;color:var(--gold);letter-spacing:.06em}
+  h1{font-size:clamp(28px,4vw,46px);line-height:1.25;margin:7px 0 5px;letter-spacing:-.025em}
+  .subtitle{margin:0 0 24px;color:var(--muted);font-size:16px}
+  .stage{
+    background:rgba(255,253,247,.97);border:1px solid var(--line);border-radius:21px;
+    padding:15px;box-shadow:0 14px 34px rgba(63,45,18,.07);
+  }
+  canvas{
+    width:100%;height:auto;display:block;border-radius:14px;
+    border:1px solid #d5e2e2;background:#e2f0ef;
+  }
+  .controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 0 5px}
+  button{
+    font:700 16px "Microsoft YaHei",sans-serif;color:var(--ink);background:#fff;border:1px solid #d7cbb7;
+    border-radius:11px;padding:9px 14px;cursor:pointer;
+  }
+  button:hover{border-color:var(--gold);background:#fffaf0}
+  button.active{background:var(--green);border-color:var(--green);color:white}
+  .speed{display:flex;gap:6px;margin-left:auto}
+  .speed button{min-width:58px}
+  .timeline{
+    display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px;
+    font-weight:800;color:#526a84;padding:3px 0 9px;
+  }
+  input[type=range]{width:100%;accent-color:var(--gold)}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:20px}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:17px 18px 15px}
+  .card h2{margin:0 0 7px;font-size:17px;color:#526a84}
+  .value{font-size:36px;line-height:1.1;font-weight:900;letter-spacing:-.04em}
+  .unit{font-size:17px;letter-spacing:0;color:#526a84;margin-left:3px}
+  .formula{
+    margin-top:11px;border-top:1px dashed #ded2c0;padding-top:11px;color:#344e6d;
+    font:700 14px ui-monospace,SFMono-Regular,Consolas,monospace
+  }
+  @media(max-width:760px){
+    .wrap{padding:20px 14px 30px}
+    .cards{grid-template-columns:1fr}
+    .speed{margin-left:0}
+    .timeline{grid-template-columns:1fr;gap:5px}
+    .value{font-size:34px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">动态数学情境 · 路程 = 速度 × 时间</div>
+  <h1>商队与信鸽：把同一段行程拆开，再拼回来</h1>
+  <p class="subtitle">每当信鸽飞完一段，下面四条横向柱都会接上对应的一小段：商队在上，信鸽在下；时间和路程都能看见。</p>
+
+  <section class="stage">
+    <canvas id="scene" width="1120" height="820" aria-label="商队与信鸽的行程、时间和路程拼接动画"></canvas>
+
+    <div class="controls">
+      <button id="playBtn" class="active">❚❚ 暂停</button>
+      <button id="resetBtn">↺ 重置</button>
+      <div class="speed" aria-label="播放速度">
+        <button data-speed="0.5">0.5×</button>
+        <button data-speed="1" class="active">1×</button>
+        <button data-speed="2">2×</button>
+        <button data-speed="4">4×</button>
+      </div>
+    </div>
+
+    <div class="timeline">
+      <span id="progressLabel">行程进度：0%</span>
+      <input id="slider" type="range" min="0" max="2000" value="0" aria-label="动画进度">
+    </div>
+  </section>
+
+  <section class="cards">
+    <article class="card">
+      <h2>商队：速度已知</h2>
+      <div class="value">60<span class="unit"> km/h</span></div>
+      <div class="formula" id="caravanCard">已拼接 0.00 h，走了 0 km</div>
+    </article>
+    <article class="card">
+      <h2>信鸽：速度已知</h2>
+      <div class="value">120<span class="unit"> km/h</span></div>
+      <div class="formula" id="pigeonCard">已拼接 0.00 h，飞了 0 km</div>
+    </article>
+    <article class="card">
+      <h2>信鸽总路程</h2>
+      <div class="value"><span id="answerValue">？</span><span class="unit" id="answerUnit"></span></div>
+      <div class="formula" id="answerFormula">等待拼接完成</div>
+    </article>
+  </section>
+</div>
+
+<script>
+(() => {
+  const DIST = 1200;
+  const CARAVAN_SPEED = 60;
+  const PIGEON_SPEED = 120;
+  const TOTAL_TIME = 20;
+
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+  const slider = document.getElementById("slider");
+  const playBtn = document.getElementById("playBtn");
+
+  let t = 0;
+  let playing = true;
+  let speed = 1;
+  let last = performance.now();
+  let legs = [];
+  let turnTimes = [];
+  let turnFlashes = [];
+
+  function buildLegs() {
+    legs = [{a: 0, b: 10, x0: 0, x1: DIST}];
+    turnTimes = [10];
+
+    let atMarket = 10;
+    for (let i = 0; i < 78; i++) {
+      const gap = DIST - CARAVAN_SPEED * atMarket;
+      if (gap < 1e-10) break;
+
+      const meetTime = atMarket + gap / (PIGEON_SPEED + CARAVAN_SPEED);
+      const meetX = CARAVAN_SPEED * meetTime;
+
+      legs.push({a: atMarket, b: meetTime, x0: DIST, x1: meetX});
+      turnTimes.push(meetTime);
+
+      const returnTime = meetTime + (DIST - meetX) / PIGEON_SPEED;
+      legs.push({a: meetTime, b: Math.min(returnTime, TOTAL_TIME), x0: meetX, x1: DIST});
+      turnTimes.push(Math.min(returnTime, TOTAL_TIME));
+
+      atMarket = returnTime;
+      if (atMarket >= TOTAL_TIME - 1e-10) break;
+    }
+  }
+  buildLegs();
+
+  function pigeonPosition(time) {
+    if (time >= TOTAL_TIME) return DIST;
+    for (const leg of legs) {
+      if (time >= leg.a - 1e-10 && time <= leg.b + 1e-10) {
+        const r = (time - leg.a) / (leg.b - leg.a);
+        return leg.x0 + (leg.x1 - leg.x0) * r;
+      }
+    }
+    return DIST;
+  }
+
+  function currentLegIndex(time) {
+    for (let i = 0; i < legs.length; i++) {
+      if (time >= legs[i].a - 1e-10 && time < legs[i].b - 1e-10) return i;
+    }
+    return legs.length - 1;
+  }
+
+  function completeLegCount(time) {
+    return legs.filter(leg => time >= leg.b - 1e-9).length;
+  }
+
+  function playbackRate(time) {
+    // 越接近终点，动画越慢；让越来越密集的折返可被逐次看见。
+    if (time < 15) return 0.90;
+    if (time < 18) return 0.50;
+    if (time < 19.20) return 0.27;
+    if (time < 19.72) return 0.13;
+    if (time < 19.93) return 0.065;
+    return 0.028;
+  }
+
+  function addTurnFlashes(from, to) {
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i];
+      if (leg.b > from + 1e-9 && leg.b <= to + 1e-9 && leg.b < TOTAL_TIME - 1e-8) {
+        turnFlashes.push({x: leg.x1, legIndex: i, life: 1});
+      }
+    }
+    // 保留最近的闪点，避免内存增长。
+    if (turnFlashes.length > 50) turnFlashes = turnFlashes.slice(-50);
+  }
+
+  function rr(x, y, w, h, r, fill, stroke) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.stroke(); }
+  }
+
+  function text(s, x, y, size, color, align = "center", weight = 700) {
+    ctx.fillStyle = color;
+    ctx.font = `${weight} ${size}px "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = "middle";
+    ctx.fillText(s, x, y);
+  }
+
+  function tag(s, x, y, color) {
+    ctx.font = '700 16px "Microsoft YaHei",sans-serif';
+    const w = ctx.measureText(s).width + 22;
+    rr(x - w / 2, y - 15, w, 30, 11, "rgba(255,255,255,.88)", "rgba(30,45,57,.10)");
+    text(s, x, y + 1, 16, color);
+  }
+
+  function drawMarket(x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    ctx.fillStyle = "#c45143";
+    ctx.beginPath();
+    ctx.moveTo(-47, -79); ctx.lineTo(0, -117); ctx.lineTo(47, -79);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#743928"; ctx.lineWidth = 3; ctx.stroke();
+
+    ctx.fillStyle = "#d98723"; ctx.fillRect(-39, -79, 78, 67);
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 ? "#fff3d0" : "#c45143";
+      ctx.fillRect(-39 + i * 13, -96, 13, 17);
+    }
+    ctx.fillStyle = "#fff4da"; ctx.fillRect(-39, -79, 78, 17);
+    ctx.fillStyle = "#72442a"; ctx.fillRect(-7, -44, 14, 32);
+    ctx.restore();
+  }
+
+  function drawCaravan(x, y, motion) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    if (motion) {
+      ctx.globalAlpha = 0.32;
+      for (let i = 0; i < 3; i++) {
+        ctx.fillStyle = "#ba8b5b";
+        ctx.beginPath();
+        ctx.arc(-65 - i * 13, (i % 2) * 3, 4 - i * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.fillStyle = "#8a5a3d"; ctx.fillRect(-47, -30, 59, 24);
+    ctx.fillStyle = "#d7a267"; ctx.fillRect(-43, -52, 46, 23);
+    ctx.strokeStyle = "#5d3823"; ctx.lineWidth = 3; ctx.strokeRect(-47, -30, 59, 24);
+
+    for (const wheel of [-33, -3]) {
+      ctx.beginPath(); ctx.arc(wheel, -4, 10, 0, Math.PI * 2);
+      ctx.fillStyle = "#3d2d26"; ctx.fill(); ctx.stroke();
+    }
+
+    ctx.fillStyle = "#bb773e";
+    ctx.beginPath(); ctx.ellipse(29, -14, 19, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#6a3b22"; ctx.lineWidth = 2; ctx.stroke();
+
+    ctx.strokeStyle = "#6a3b22"; ctx.lineWidth = 4; ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(18, -13); ctx.bezierCurveTo(22, -38, 37, -39, 39, -15);
+    ctx.lineTo(46, -10); ctx.lineTo(49, -28); ctx.stroke();
+
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(20, -5); ctx.lineTo(18, 7);
+    ctx.moveTo(38, -5); ctx.lineTo(41, 7);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawPigeon(x, y, wing) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    ctx.strokeStyle = "#40596c"; ctx.lineWidth = 2.5;
+    ctx.fillStyle = "#f6fafc";
+    ctx.beginPath(); ctx.ellipse(0, 0, 17, 9, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = "#c7dbe5";
+    ctx.beginPath();
+    ctx.moveTo(-3, -2); ctx.lineTo(-19, wing ? -18 : -8); ctx.lineTo(-2, 3);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = "#d98723";
+    ctx.beginPath();
+    ctx.moveTo(13, 0); ctx.lineTo(27, 4); ctx.lineTo(13, 8);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = "#17212b";
+    ctx.beginPath(); ctx.arc(7, -2, 1.7, 0, Math.PI * 2); ctx.fill();
+
+    rr(-8, 16, 19, 14, 3, "#fff8df", "#8a7042");
+    text("信", 2, 23, 9, "#755c2f");
+
+    ctx.restore();
+  }
+
+  function drawPrompt(time) {
+    let prompt = "观察每一段如何同时进入下面四条横向柱。";
+    if (time > 16 && time < TOTAL_TIME - .001) prompt = "越靠近市集，信鸽的折返会越来越快。";
+    if (time >= TOTAL_TIME - .001) prompt = "商队到达市集，信鸽停止飞行。";
+
+    const final = time >= TOTAL_TIME - .001;
+    const w = final ? 310 : 380;
+    rr(560 - w / 2, 24, w, 45, 16,
+       final ? "rgba(233,245,238,.94)" : "rgba(255,253,247,.90)",
+       final ? "rgba(62,125,100,.36)" : "rgba(217,135,35,.30)");
+    text(prompt, 560, 47, 16, final ? "#3e7d64" : "#765f3d", "center", 800);
+  }
+
+  function green(i) {
+    const palette = ["#4e9b74", "#5fa77f", "#70b18a", "#82bc96", "#94c7a4", "#a8d1b1"];
+    return palette[i % palette.length];
+  }
+
+  function blue(i) {
+    const palette = ["#3188b1", "#4698bb", "#5ba6c5", "#70b4ce", "#85c0d6", "#9acbde"];
+    return palette[i % palette.length];
+  }
+
+  function drawFlightEchoes(map, time) {
+    if (time < 10) return;
+
+    const completed = legs
+      .map((leg, index) => ({leg, index}))
+      .filter(item => item.leg.a < time)
+      .slice(-24);
+
+    completed.forEach(({leg, index}, order) => {
+      const end = Math.min(time, leg.b);
+      if (end <= leg.a) return;
+
+      const x0 = map(leg.x0);
+      const x1 = map(leg.x0 + (leg.x1 - leg.x0) * ((end - leg.a) / (leg.b - leg.a)));
+      const alpha = 0.08 + 0.28 * ((order + 1) / completed.length);
+      const arch = index % 2 === 0 ? 54 : 33;
+
+      ctx.strokeStyle = `rgba(39,126,168,${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.2 + 1.8 * ((order + 1) / completed.length);
+      ctx.setLineDash(index % 2 === 0 ? [5, 5] : [3, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x0, 202);
+      ctx.quadraticCurveTo((x0 + x1) / 2, 202 - arch, x1, 202);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    // 已经发生过的转向点：后期会在市集附近形成密集的“折返点”。
+    const recentTurns = legs
+      .map((leg, index) => ({leg, index}))
+      .filter(item => item.leg.b <= time && item.leg.b < TOTAL_TIME - 1e-9)
+      .slice(-32);
+
+    recentTurns.forEach(({leg, index}, order) => {
+      const x = map(leg.x1);
+      const y = 202 + (index % 2 === 0 ? -7 : 7);
+      const r = Math.max(2.2, 4.6 - order * 0.07);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(217,135,35,${0.20 + order / recentTurns.length * 0.48})`;
+      ctx.fill();
+    });
+  }
+
+  function drawTurnFlashes(map) {
+    for (const flash of turnFlashes) {
+      const x = map(flash.x);
+      const y = 202 + (flash.legIndex % 2 === 0 ? -6 : 6);
+      const radius = 12 + (1 - flash.life) * 23;
+      ctx.strokeStyle = `rgba(217,135,35,${Math.max(0, flash.life * 0.72).toFixed(3)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  function drawAxisTicks(x0, x1, y, labels) {
+    ctx.strokeStyle = "rgba(66,87,97,.26)";
+    ctx.lineWidth = 1;
+    labels.forEach((label, i) => {
+      const x = x0 + (x1 - x0) * (i / (labels.length - 1));
+      ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 6); ctx.stroke();
+      text(label, x, y + 17, 12, "#70808a", "center", 700);
+    });
+  }
+
+  function drawBarRow({y, label, unit, value, max, colorFn, isPigeon, isTime, time, axisLabels}) {
+    const left = 202;
+    const right = 998;
+    const width = right - left;
+    const height = 30;
+    const xFor = value => left + width * (Math.min(value, max) / max);
+
+    text(label, 42, y + 11, 17, isPigeon ? "#1e637f" : "#3f735d", "left", 900);
+    text(unit, 42, y + 29, 12, "#70808a", "left", 700);
+
+    rr(left, y, width, height, 11, "#edf1ef", "#c6d2cd");
+
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i];
+      const segmentEnd = Math.min(time, leg.b);
+      if (segmentEnd <= leg.a) break;
+
+      const multiplier = isTime ? 1 : (isPigeon ? PIGEON_SPEED : CARAVAN_SPEED);
+      const startValue = leg.a * multiplier;
+      const endValue = segmentEnd * multiplier;
+      const fullEndValue = leg.b * multiplier;
+
+      const sx = xFor(startValue);
+      const ex = xFor(endValue);
+      const fullX = xFor(fullEndValue);
+
+      ctx.fillStyle = colorFn(i);
+      ctx.fillRect(sx + 1, y + 2, Math.max(1, ex - sx - 2), height - 4);
+
+      // 分隔线保留，但不显示“第几块”文字。
+      if (time >= leg.b - 1e-9) {
+        ctx.strokeStyle = "rgba(255,255,255,.92)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(fullX, y + 2); ctx.lineTo(fullX, y + height - 2); ctx.stroke();
+      }
+    }
+
+    const markerX = xFor(value);
+    ctx.fillStyle = "#fff8dc";
+    ctx.beginPath(); ctx.arc(markerX, y + height / 2, 6.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#d98723"; ctx.lineWidth = 2; ctx.stroke();
+
+    text(`${value.toFixed(isTime ? 2 : 0)} ${unit}`, 1076, y + height / 2, 17, "#263d4a", "right", 900);
+    drawAxisTicks(left, right, y + height + 3, axisLabels);
+  }
+
+  function drawAssembly(time) {
+    const panelX = 22;
+    const panelY = 398;
+    const panelW = 1076;
+    const panelH = 398;
+
+    rr(panelX, panelY, panelW, panelH, 18, "rgba(255,253,247,.95)", "#d8d4c9");
+    text("每一段对应的时间与路程，都沿着同一方向累积", 560, 428, 20, "#314150", "center", 900);
+
+    rr(28, 450, 1062, 151, 14, "#f2faf5", "#cfe4d7");
+    rr(28, 617, 1062, 155, 14, "#eef7fb", "#cde1ec");
+
+    text("商队", 48, 474, 20, "#3f735d", "left", 900);
+    text("信鸽", 48, 642, 20, "#1e637f", "left", 900);
+
+    drawBarRow({
+      y: 476, label: "行驶时间", unit: "小时", value: time, max: 20,
+      colorFn: green, isPigeon: false, isTime: true, time,
+      axisLabels: ["0", "5", "10", "15", "20"]
+    });
+    drawBarRow({
+      y: 542, label: "行驶路程", unit: "千米", value: CARAVAN_SPEED * time, max: 1200,
+      colorFn: green, isPigeon: false, isTime: false, time,
+      axisLabels: ["0", "300", "600", "900", "1200"]
+    });
+
+    drawBarRow({
+      y: 646, label: "飞行时间", unit: "小时", value: time, max: 20,
+      colorFn: blue, isPigeon: true, isTime: true, time,
+      axisLabels: ["0", "5", "10", "15", "20"]
+    });
+    drawBarRow({
+      y: 712, label: "飞行路程", unit: "千米", value: PIGEON_SPEED * time, max: 2400,
+      colorFn: blue, isPigeon: true, isTime: false, time,
+      axisLabels: ["0", "600", "1200", "1800", "2400"]
+    });
+  }
+
+  function render(time) {
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#dceff0");
+    sky.addColorStop(.34, "#f8e7bd");
+    sky.addColorStop(.35, "#eecf99");
+    sky.addColorStop(1, "#e7bd79");
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = "#f9dd79";
+    ctx.beginPath(); ctx.arc(140, 100, 38, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = "#c8ae87";
+    ctx.beginPath();
+    ctx.moveTo(0, 270); ctx.lineTo(135, 178); ctx.lineTo(255, 252);
+    ctx.lineTo(402, 160); ctx.lineTo(550, 263); ctx.lineTo(0, 284);
+    ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = "#b89070";
+    ctx.beginPath();
+    ctx.moveTo(455, 270); ctx.lineTo(601, 180); ctx.lineTo(720, 248);
+    ctx.lineTo(868, 140); ctx.lineTo(1120, 255); ctx.lineTo(1120, 283);
+    ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = "#efd29d"; ctx.fillRect(0, 275, W, 120);
+
+    drawPrompt(time);
+
+    const roadY = x => 320 + 10 * Math.sin((x - 95) / 900 * Math.PI * 1.3) - 3 * (x - 95) / 900;
+    const map = distance => 95 + 900 * distance / DIST;
+
+    ctx.strokeStyle = "#aa7b51"; ctx.lineWidth = 35; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(95, 320); ctx.bezierCurveTo(390, 304, 700, 336, 1000, 314); ctx.stroke();
+
+    ctx.strokeStyle = "#f8e4bb"; ctx.lineWidth = 5; ctx.setLineDash([16, 16]);
+    ctx.beginPath(); ctx.moveTo(95, 320); ctx.bezierCurveTo(390, 304, 700, 336, 1000, 314); ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = "#735131"; ctx.fillRect(88, 302, 8, 33);
+    rr(71, 275, 43, 26, 2, "#fff6d8", "#735131");
+    text("出发地", 93, 288, 14, "#4e382a");
+
+    const caravanDistance = Math.min(CARAVAN_SPEED * time, DIST);
+    const pigeonDistance = pigeonPosition(time);
+    const caravanX = map(caravanDistance);
+    const caravanY = roadY(caravanX);
+    const pigeonX = map(pigeonDistance);
+    const pigeonY = 202 + 8 * Math.sin(time * 7.5);
+
+    drawFlightEchoes(map, time);
+    drawTurnFlashes(map);
+
+    drawMarket(1000, roadY(1000));
+    tag("市集（1200 km）", 1000, 207, "#7a3b2f");
+
+    drawCaravan(caravanX, caravanY, time < TOTAL_TIME - .001);
+    tag("商队", caravanX, caravanY + 40, "#5c3927");
+
+    drawPigeon(pigeonX, pigeonY, Math.sin(time * 16) > 0);
+    tag("信鸽", pigeonX, pigeonY - 28, "#277ea8");
+
+    rr(330, 360, 460, 27, 10, "rgba(255,253,247,.90)", "rgba(23,33,43,.08)");
+    text("每完成一次往返，就在下面留下更多细小的拼接分段。", 560, 374, 14, "#506572", "center", 800);
+
+    if (time < TOTAL_TIME - .001) {
+      drawAssembly(time);
+    } else {
+      // 行程结束后不再保留过程、拼接柱或计算；动画只给出完成提示。
+      ctx.fillStyle = "rgba(247,250,245,.96)";
+      ctx.fillRect(0, 398, W, H - 398);
+
+      rr(258, 147, 604, 164, 22, "#fffdf7", "#9fcbb0");
+      text("行程完成", 560, 195, 34, "#3e7d64", "center", 900);
+      text("商队已抵达市集", 560, 242, 23, "#263d4a", "center", 800);
+      text("信鸽停止飞行", 560, 278, 19, "#5c6e82", "center", 700);
+
+      rr(348, 440, 424, 48, 16, "rgba(255,253,247,.95)", "rgba(62,125,100,.22)");
+      text("本段动画提示结束", 560, 464, 16, "#3e7d64", "center", 800);
+    }
+  }
+
+  function updateUI() {
+    const caravanDistance = CARAVAN_SPEED * t;
+    const pigeonDistance = PIGEON_SPEED * t;
+    const completed = completeLegCount(t);
+
+    document.getElementById("progressLabel").textContent = `行程进度：${Math.round(t / TOTAL_TIME * 100)}%`;
+
+    document.getElementById("caravanCard").textContent =
+      `已拼接 ${t.toFixed(2)} h，走了 ${caravanDistance.toFixed(0)} km`;
+    document.getElementById("pigeonCard").textContent =
+      `已拼接 ${t.toFixed(2)} h，飞了 ${pigeonDistance.toFixed(0)} km`;
+
+    const answerValue = document.getElementById("answerValue");
+    const answerUnit = document.getElementById("answerUnit");
+    const answerFormula = document.getElementById("answerFormula");
+
+    if (t >= TOTAL_TIME - .001) {
+      answerValue.textContent = "—";
+      answerUnit.textContent = "";
+      answerFormula.textContent = "动画提示已结束";
+    } else {
+      answerValue.textContent = "？";
+      answerUnit.textContent = "";
+      answerFormula.textContent = `已拼接 ${completed} 段`;
+    }
+
+    slider.value = Math.round(t / TOTAL_TIME * 2000);
+    render(t);
+  }
+
+  function setPlaying(on) {
+    playing = on;
+    playBtn.textContent = on ? "❚❚ 暂停" : "▶ 播放";
+    playBtn.classList.toggle("active", on);
+  }
+
+  playBtn.addEventListener("click", () => setPlaying(!playing));
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    t = 0;
+    turnFlashes = [];
+    setPlaying(false);
+    updateUI();
+  });
+
+  slider.addEventListener("input", () => {
+    t = Number(slider.value) / 2000 * TOTAL_TIME;
+    turnFlashes = [];
+    setPlaying(false);
+    updateUI();
+  });
+
+  document.querySelectorAll("[data-speed]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      speed = Number(btn.dataset.speed);
+      document.querySelectorAll("[data-speed]").forEach(item => {
+        item.classList.toggle("active", item === btn);
+      });
+    });
+  });
+
+  function loop(now) {
+    const realDt = Math.min(.05, (now - last) / 1000);
+    last = now;
+
+    // 转向闪点随真实时间渐隐，不受动画时间压缩影响。
+    turnFlashes.forEach(flash => flash.life -= realDt * 1.35);
+    turnFlashes = turnFlashes.filter(flash => flash.life > 0);
+
+    if (playing) {
+      const oldTime = t;
+      t += realDt * speed * playbackRate(t);
+      if (t >= TOTAL_TIME) {
+        t = TOTAL_TIME;
+        setPlaying(false);
+      }
+      addTurnFlashes(oldTime, t);
+      updateUI();
+    } else {
+      render(t);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  updateUI();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
